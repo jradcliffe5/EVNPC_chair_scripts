@@ -55,7 +55,7 @@ Edit the `SESSION` variable at the top of the script to match the current observ
 
 ### 1. Generate reviewer allocations
 
-Gather the proposal PDFs in a directory (e.g. `assessment/`) and an agenda `.docx` (`EVNPC_<session>_agenda.docx`).
+Gather the proposal PDFs in a directory (e.g. `proposals/`, as made by `make_folders.zsh`) and an agenda `.docx` (`EVNPC_<session>_agenda.docx`).
 
 Via the shell script:
 ```bash
@@ -65,7 +65,7 @@ Via the shell script:
 Or directly:
 ```bash
 python proposal_to_review_template.py \
-  -p assessment -m EVN_pc_members.txt \
+  -p proposals -m EVN_pc_members.txt \
   -o EVNPC_2026A_assessment.txt \
   --reviewers-per-proposal 7 \
   --max-first-per-member 3 --max-second-per-member 3 --max-per-member 15 \

@@ -2047,6 +2047,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(exc, file=sys.stderr)
             return 1
 
+        # The scarcity ordering only matters for allocation; write outputs in
+        # the original (proposal code) order.
+        if args.prefer_matching_tags and member_tags:
+            proposals.sort(key=lambda p: original_order[p["exp"]])
+
         assignments_path = args.assignments or Path("reviewer_assignments.txt")
         try:
             log_verbose(f"Writing reviewer assignments to {assignments_path}.")

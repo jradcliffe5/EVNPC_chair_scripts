@@ -58,7 +58,7 @@ case "$SECTION" in
       read -rp "Enter session ID (e.g. 2026A): " SESSION
     fi
     $PY_EXEC ${SCRIPTS_DIR}/proposal_to_review_template.py \
-      -m EVN_pc_members.txt -p assessment -o "EVNPC_${SESSION}_assessment.txt" \
+      -m EVN_pc_members.txt -p proposals -o "EVNPC_${SESSION}_assessment.txt" \
       --reviewers-per-proposal 7 --max-first-per-member 3 --max-second-per-member 3 \
       --max-per-member 15 --member-summary assignment_summary.html \
       --science-tags-file science-tags.txt --prefer-matching-tags \
