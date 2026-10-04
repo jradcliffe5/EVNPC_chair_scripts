@@ -194,6 +194,16 @@ python reviews_to_latex.py \
 
 The output LaTeX file lists each proposal with reviewer initials, grades, and comments. Supply `--title` and `--version` to customize the document header.
 
+Grades are on a 0–10 scale (0 best; 7.5+ is the D band). Reviewers can append flags to the `Grade:` line, e.g. `Grade: 3.5 * T`:
+
+| Flag | Meaning |
+|------|---------|
+| `*` | Request PC discussion (give a one-line reason in the comments) |
+| `T` | Technical concern for the PC to check |
+| `N` | Technically infeasible (proposes the N band) |
+
+The first number on the line is used as the grade. The agenda text lists flagged proposals first, then by grade spread, with a `D-band` count (grades ≥ 7.5) and `flags:` counts per proposal. Legacy `resubmit`/`reject` grades are counted as 7.5.
+
 ### 5. Generate feedback emails
 
 After the PC meeting, fill in the consensus grades and comments in the assessment file, then generate draft feedback emails:

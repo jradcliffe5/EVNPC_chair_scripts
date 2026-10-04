@@ -54,6 +54,20 @@ SIMPLE_FIELD_ALIASES = {
 }
 PROPOSAL_CODE_RE = re.compile(r"^[A-Z]\d{2}[A-Z]\d{3}$", re.IGNORECASE)
 SPECIAL_GRADE_RE = re.compile(r"\b(resubmission|resubmit|reject)\b", re.IGNORECASE)
+# Grades are on a 0-10 scale (0 best).  7.5 and above is the D band
+# (scientifically unfeasible); legacy resubmit/reject grades map onto it.
+D_BAND_THRESHOLD = 7.5
+SPECIAL_GRADE_VALUE = D_BAND_THRESHOLD
+# Flags reviewers append to the Grade line, e.g. "3.5 * T":
+#   *  request PC discussion
+#   T  technical concern for the PC to check
+#   N  technically infeasible (proposes the N band)
+# T/N must stand alone in upper case so "N/A" or words are not matched.
+GRADE_FLAG_RES = {
+    "*": re.compile(r"\*"),
+    "T": re.compile(r"(?<![\w/])T(?![\w/])"),
+    "N": re.compile(r"(?<![\w/])N(?![\w/])"),
+}
 
 
 @dataclass
@@ -127,7 +141,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         default=None,
         help=(
             "Optional path for agenda-friendly plain-text output "
-            "(proposal/PI/title + reviewer initials + pre-grade + std + N>2.0 + conflict)."
+            "(proposal/PI/title + reviewer initials + pre-grade + std + D-band count + "
+            "*/T/N flag counts + conflict).  Flagged proposals are listed first."
         ),
     )
     parser.add_argument(
@@ -246,7 +261,7 @@ def reviewer_initials(name: str) -> str:
 def parse_numeric_grade(value: str) -> Optional[float]:
     """Extract the first numeric token from the grade string."""
     if SPECIAL_GRADE_RE.search(value or ""):
-        return 4.0
+        return SPECIAL_GRADE_VALUE
     match = re.search(r"-?\d+(?:\.\d+)?", value)
     if not match:
         return None
@@ -756,7 +771,9 @@ def proposal_grade_std_numeric(summary: ProposalSummary) -> Optional[float]:
     return math.sqrt(variance)
 
 
-def proposal_low_grade_count(summary: ProposalSummary, threshold: float = 2.0) -> int:
+def proposal_low_grade_count(
+    summary: ProposalSummary, threshold: float = D_BAND_THRESHOLD
+) -> int:
     """Count numeric reviewer grades greater than or equal to threshold."""
     count = 0
     for review in summary.reviews:
@@ -764,6 +781,26 @@ def proposal_low_grade_count(summary: ProposalSummary, threshold: float = 2.0) -
         if numeric is not None and numeric >= threshold:
             count += 1
     return count
+
+
+def grade_flags(value: str) -> List[str]:
+    """Return the */T/N flags present on a single Grade line."""
+    return [flag for flag, pattern in GRADE_FLAG_RES.items() if pattern.search(value or "")]
+
+
+def proposal_flag_counts(summary: ProposalSummary) -> Dict[str, int]:
+    """Count how many reviewers raised each */T/N flag on this proposal."""
+    counts = {flag: 0 for flag in GRADE_FLAG_RES}
+    for review in summary.reviews:
+        for flag in grade_flags(review.grade):
+            counts[flag] += 1
+    return counts
+
+
+def format_flag_counts(counts: Dict[str, int]) -> str:
+    """Render flag counts as e.g. '*x2 Tx1', or 'none'."""
+    parts = [f"{flag}x{count}" for flag, count in counts.items() if count]
+    return " ".join(parts) if parts else "none"
 
 
 def proposal_role_initials(
@@ -808,10 +845,16 @@ def build_agenda_text(
         code: proposal_grade_std_numeric(summary) for code, summary in summaries.items()
     }
 
-    # Sort by grade std-dev (descending), then by proposal code for stable ties.
+    flags_by_code = {
+        code: proposal_flag_counts(summary) for code, summary in summaries.items()
+    }
+
+    # Flagged proposals first, then by grade std-dev (descending), then by
+    # proposal code for stable ties.
     sorted_codes = sorted(
         summaries.keys(),
         key=lambda code: (
+            not any(flags_by_code[code].values()),
             -(std_by_code[code] if std_by_code[code] is not None else -1.0),
             code,
         ),
@@ -828,7 +871,8 @@ def build_agenda_text(
         role_initials = proposal_role_initials(summary, assignments)
         pre_grade = proposal_pre_grade(summary)
         std_grade = proposal_grade_std(summary)
-        low_grade_count = proposal_low_grade_count(summary, threshold=2.0)
+        low_grade_count = proposal_low_grade_count(summary)
+        flags = format_flag_counts(flags_by_code[code])
         bare_code = bare_proposal_code(summary.code)
         conflict_value = (
             conflicts.get(summary.code)
@@ -842,7 +886,7 @@ def build_agenda_text(
 
         blocks.append(header.strip())
         blocks.append(
-            f"[{role_initials}; pre-grade: {pre_grade}, std: {std_grade}, N>2.0: {low_grade_count}] CONFLICT: {conflict_value}"
+            f"[{role_initials}; pre-grade: {pre_grade}, std: {std_grade}, D-band: {low_grade_count}, flags: {flags}] CONFLICT: {conflict_value}"
         )
         blocks.append("")
 
@@ -988,7 +1032,9 @@ def build_latex_document(
             numeric_values: List[float] = []
             for initials, grade, role in sorted_entries:
                 header_cells.append(f"{latex_escape(initials)}{role_superscript(role)}")
-                display_grade = "4.0" if SPECIAL_GRADE_RE.search(grade or "") else grade
+                display_grade = (
+                    f"{SPECIAL_GRADE_VALUE:.1f}" if SPECIAL_GRADE_RE.search(grade or "") else grade
+                )
                 values.append(display_grade)
                 numeric = parse_numeric_grade(grade)
                 if numeric is not None:
