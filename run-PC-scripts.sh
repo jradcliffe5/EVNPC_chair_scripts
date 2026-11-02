@@ -14,6 +14,7 @@ usage() {
     echo "  all       rename             -- rename all reviews from CSV"
     echo "  all       reminder [--send]  -- send all review reminders (dry-run by default)"
     echo "  all       latex          -- generate all-review LaTeX summary"
+    echo "  all       monitor        -- plot how reviewers use the grade scale (no grades are changed)"
     echo "  feedback  [--split-tex]  -- generate draft feedback emails .docx (optionally split per-proposal .tex)"
   echo "  feedback  --tex-only     -- generate per-proposal .tex files only (no .docx written)"
   echo "  feedback  reminder [--send]  -- send reminders to PC members with missing feedback summaries"
@@ -139,6 +140,11 @@ case "$SECTION" in
           --agenda-txt EVNPC_agenda_items_$SESSION".txt" \
           --code-mapping evn_code_mapping.txt \
           -t "EVN PC ${SESSION} review summary"
+        ;;
+      monitor)
+        $PY_EXEC ${SCRIPTS_DIR}/reviewer_monitor.py \
+          --session "$SESSION" -r all_pc_reviews -a reviewer_assignments.txt \
+          -o ../../pc_chair/reviewer_monitoring
         ;;
       *)
         echo "Unknown command '$CMD' for section 'all'."

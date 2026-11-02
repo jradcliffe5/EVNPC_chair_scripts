@@ -204,6 +204,14 @@ Grades are on a 0–10 scale (0 best; 7.5+ is the D band). Reviewers can append 
 
 The first number on the line is used as the grade. The agenda text lists flagged proposals first, then by grade spread, with a `D-band` count (grades ≥ 7.5) and `flags:` counts per proposal. Legacy `resubmit`/`reject` grades are counted as 7.5.
 
+### 4b. Monitor how reviewers use the grade scale
+
+```bash
+./run-PC-scripts.sh all monitor
+```
+
+`reviewer_monitor.py` fits a reviewer severity model and writes plots to `../../pc_chair/reviewer_monitoring/<session>/`, plus trends across rounds in `drift.png`. It's a diagnostic and doesn't change any grade. Group plots carry no names or grade counts, and `private/` holds one page per reviewer for you to send individually. Use `--scale old` for rounds graded on 0.5–2.5, and `--legacy-dir` for rounds from the older chair scripts (`Deadline-25X`).
+
 ### 5. Generate feedback emails
 
 After the PC meeting, fill in the consensus grades and comments in the assessment file, then generate draft feedback emails:
