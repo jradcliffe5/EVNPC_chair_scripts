@@ -652,10 +652,45 @@ def merge_summaries(files: Iterable[Path]) -> Dict[str, ProposalSummary]:
     return combined
 
 
+def canonical_reviewer_name(name: str, known_names: Iterable[str]) -> str:
+    """Drop extra given names so a reviewer matches their assignment entry.
+
+    Form submissions can carry a fuller name than the assignments, e.g.
+    "Sara Elisa Motta" for "Sara Motta".  The name is left unchanged when it
+    is already known or does not reduce to exactly one known name.
+    """
+    words = name.split()
+    lowered = [word.lower() for word in words]
+
+    def reduce_to(known: str) -> Optional[str]:
+        remaining = iter(enumerate(lowered))
+        kept: List[str] = []
+        for token in known.split():
+            for index, word in remaining:
+                if word == token:
+                    kept.append(words[index])
+                    break
+            else:
+                return None
+        # The surname must still be the last word of the submitted name.
+        return " ".join(kept) if lowered[-1] == known.split()[-1] else None
+
+    known = set(known_names)
+    if normalise_person_name(name) in known:
+        return name
+    matches = [m for m in (reduce_to(k) for k in known if len(k.split()) >= 2) if m]
+    return matches[0] if len(matches) == 1 else name
+
+
 def apply_assignments(
     summaries: Dict[str, ProposalSummary], assignments: Dict[str, Dict[str, int]]
 ) -> None:
     """Annotate review entries with assignment roles where available."""
+    known_names = {name for reviewers in assignments.values() for name in reviewers}
+    for summary in summaries.values():
+        for review in summary.reviews:
+            review.reviewer = canonical_reviewer_name(review.reviewer, known_names)
+
     for code, summary in summaries.items():
         bare = bare_proposal_code(code)
         reviewers_map = (
