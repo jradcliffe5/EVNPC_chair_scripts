@@ -262,11 +262,11 @@ def parse_numeric_grade(value: str) -> Optional[float]:
     """Extract the first numeric token from the grade string."""
     if SPECIAL_GRADE_RE.search(value or ""):
         return SPECIAL_GRADE_VALUE
-    match = re.search(r"-?\d+(?:\.\d+)?", value)
+    match = re.search(r"-?\d+(?:[.,]\d+)?", value)
     if not match:
         return None
     try:
-        return float(match.group())
+        return float(match.group().replace(",", "."))
     except ValueError:
         return None
 
