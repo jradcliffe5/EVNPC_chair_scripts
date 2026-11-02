@@ -15,6 +15,7 @@ usage() {
     echo "  all       reminder [--send]  -- send all review reminders (dry-run by default)"
     echo "  all       latex          -- generate all-review LaTeX summary"
     echo "  all       monitor        -- plot how reviewers use the grade scale (no grades are changed)"
+    echo "  all       stats          -- update the round outcome plots for the CBD (needs the feedback .docx)"
     echo "  feedback  [--split-tex]  -- generate draft feedback emails .docx (optionally split per-proposal .tex)"
   echo "  feedback  --tex-only     -- generate per-proposal .tex files only (no .docx written)"
   echo "  feedback  reminder [--send]  -- send reminders to PC members with missing feedback summaries"
@@ -145,6 +146,12 @@ case "$SECTION" in
         $PY_EXEC ${SCRIPTS_DIR}/reviewer_monitor.py \
           --session "$SESSION" -r all_pc_reviews -a reviewer_assignments.txt \
           -o ../../pc_chair/reviewer_monitoring
+        ;;
+      stats)
+        $PY_EXEC ${SCRIPTS_DIR}/round_stats.py \
+          --session "$SESSION" -r all_pc_reviews -a reviewer_assignments.txt \
+          --feedback-docx "EVNPC_${SESSION}_feedback.docx" \
+          -o ../../pc_chair/round_stats
         ;;
       *)
         echo "Unknown command '$CMD' for section 'all'."

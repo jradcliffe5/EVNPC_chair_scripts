@@ -212,6 +212,14 @@ The first number on the line is used as the grade. The agenda text lists flagged
 
 `reviewer_monitor.py` fits a reviewer severity model and writes plots to `../../pc_chair/reviewer_monitoring/<session>/`, plus trends across rounds in `drift.png`. It's a diagnostic and doesn't change any grade. Group plots carry no names or grade counts, and `private/` holds one page per reviewer for you to send individually. Use `--scale old` for rounds graded on 0.5–2.5, and `--legacy-dir` for rounds from the older chair scripts (`Deadline-25X`).
 
+### 4c. Summarise round outcomes for the CBD
+
+```bash
+./run-PC-scripts.sh all stats
+```
+
+`round_stats.py` needs the session's feedback `.docx`, so run it after the meeting. It adds the round to `../../pc_chair/round_stats/` and redraws plots of final grades, band and outcome counts, and the sources of grade variance. Use `--legacy-dir` for `Deadline-25X` rounds.
+
 ### 5. Generate feedback emails
 
 After the PC meeting, fill in the consensus grades and comments in the assessment file, then generate draft feedback emails:
