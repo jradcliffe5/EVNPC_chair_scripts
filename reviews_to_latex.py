@@ -24,9 +24,17 @@ from typing import Dict, Iterable, List, Optional, Sequence
 
 SEPARATOR = "=" * 100
 # Different generators emit separators of differing widths (e.g. 80 vs 100 '='),
-# so detect/split on any line consisting solely of a run of '=' characters
-# rather than relying on an exact width.
-SEPARATOR_RE = re.compile(r"^[ \t]*={20,}[ \t]*$", re.MULTILINE)
+# so detect/split on any line consisting of a run of '=' characters rather than
+# relying on an exact width.  Reviewers' editors can leave stray punctuation on
+# the line (e.g. a leading '.'), which must not turn it into a proposal header.
+SEPARATOR_RE = re.compile(r"^[^\w\n]*={20,}[^\w\n]*$", re.MULTILINE)
+# Reviews that pass through the JISCMail list arrive with its footer (a '#'
+# rule, the unsubscribe link and the terms notice) appended after the last
+# proposal, where it would otherwise land in that proposal's final field.
+LIST_FOOTER_RE = re.compile(
+    r"(?:^[ \t]*#{20,}\s*)?^[ \t]*To unsubscribe from the [\w-]+ list\b.*\Z",
+    re.MULTILINE | re.DOTALL,
+)
 FIELD_NAMES = [
     "Grade",
     "Referee comments",
@@ -161,6 +169,10 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 UNICODE_REPLACEMENTS = {
     " ": " ",
     " ": " ",
+    "\u2002": " ",
+    "\u2003": " ",
+    "\u2009": " ",
+    "\u200A": " ",
     "‐": "-",
     "‑": "-",
     "‒": "-",
@@ -172,6 +184,7 @@ UNICODE_REPLACEMENTS = {
     "’": "'",
     "“": "``",
     "”": "''",
+    "′": r"$'$",
     "″": r"$''$",
     "µ": r"$\mu$",
     "°": r"$^{\circ}$",
@@ -192,6 +205,7 @@ UNICODE_LATEX_DECLARATIONS = {
     "00B1": r"\ensuremath{\pm}",
     "0144": r"\'{n}",
     "03C3": r"\ensuremath{\sigma}",
+    "2082": r"\textsubscript{2}",
     "2192": r"\ensuremath{\rightarrow}",
     "2248": r"\ensuremath{\approx}",
     "FF5E": r"\textasciitilde{}",
@@ -322,6 +336,11 @@ def read_text_with_fallback(path: Path) -> str:
         return text
 
 
+def strip_list_footer(text: str) -> str:
+    """Drop a trailing mailing-list footer from a review file's contents."""
+    return LIST_FOOTER_RE.sub("", text)
+
+
 def load_assignments(path: Path) -> Dict[str, Dict[str, int]]:
     """Parse reviewer assignment summary to map proposal codes to reviewer roles."""
     mapping: Dict[str, Dict[str, int]] = {}
@@ -433,6 +452,13 @@ def parse_value_block(
     return label, cleaned_value, index
 
 
+def format_extra_section(label: str, value: str) -> str:
+    """Prefix a folded section with its label, keeping #-internal notes at line start."""
+    if value.startswith("#"):
+        return f"{label}:\n{value}"
+    return f"{label}: {value}"
+
+
 def parse_simple_review_content(content: str, path: Path) -> Dict[str, ProposalSummary]:
     """Parse compact review files that list proposal codes and short fields."""
     lines = [line.rstrip() for line in content.splitlines()]
@@ -496,7 +522,7 @@ def parse_simple_review_content(content: str, path: Path) -> Dict[str, ProposalS
         for label in ("General remark", "Strengths", "Weaknesses"):
             value = field_values.get(label, "").strip()
             if value:
-                extra_sections.append(f"{label}: {value}")
+                extra_sections.append(format_extra_section(label, value))
         if extra_sections:
             if referee_comments:
                 referee_comments = "\n\n".join([referee_comments] + extra_sections)
@@ -540,7 +566,7 @@ def parse_header_columns(header: str) -> tuple[str, str, str, str]:
 
 def parse_review_file(path: Path) -> Dict[str, ProposalSummary]:
     """Parse a single review file into proposal summaries keyed by proposal code."""
-    content = read_text_with_fallback(path)
+    content = strip_list_footer(read_text_with_fallback(path))
     if not SEPARATOR_RE.search(content):
         simple_summaries = parse_simple_review_content(content, path)
         if simple_summaries:
@@ -599,7 +625,7 @@ def parse_review_file(path: Path) -> Dict[str, ProposalSummary]:
         for label in ("General remark", "Strengths", "Weaknesses"):
             value = field_values.get(label, "").strip()
             if value:
-                extra_sections.append(f"{label}: {value}")
+                extra_sections.append(format_extra_section(label, value))
         if extra_sections:
             if referee_comments:
                 referee_comments = "\n\n".join([referee_comments] + extra_sections)

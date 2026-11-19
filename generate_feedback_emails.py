@@ -46,6 +46,11 @@ import docx.enum.text as WD_ALIGN
 
 SEPARATOR = "=" * 100
 PROPOSAL_CODE_RE = re.compile(r"^[A-Z]\d{2}[A-Z]\d{3}$", re.IGNORECASE)
+# JISCMail footer appended to reviews that came via the list; must never reach PIs.
+LIST_FOOTER_RE = re.compile(
+    r"(?:^[ \t]*#{20,}\s*)?^[ \t]*To unsubscribe from the [\w-]+ list\b.*\Z",
+    re.MULTILINE | re.DOTALL,
+)
 
 CONSENSUS_FIELD_NAMES = [
     "Grade",
@@ -363,7 +368,7 @@ def parse_assessment_file(
     code_mapping: Dict[str, str],
 ) -> List[ConsensusSummary]:
     """Parse the post-PC assessment file into ConsensusSummary objects."""
-    content = read_text(path)
+    content = LIST_FOOTER_RE.sub("", read_text(path))
     blocks = [b.strip("\n") for b in content.split(SEPARATOR) if b.strip()]
     summaries: List[ConsensusSummary] = []
     for block in blocks:
@@ -441,7 +446,7 @@ def parse_individual_review_file(
     assignments: Dict[str, List[str]],
 ) -> Dict[str, List[IndividualReview]]:
     """Parse one reviewer's file; return {proposal_code: [IndividualReview]}."""
-    content = read_text(path)
+    content = LIST_FOOTER_RE.sub("", read_text(path))
     blocks = [b.strip("\n") for b in content.split(SEPARATOR) if b.strip()]
     result: Dict[str, List[IndividualReview]] = {}
 
@@ -841,6 +846,62 @@ def add_body_text(doc: Document, text: str) -> None:
             _add_formatted_runs(p, " ".join(pieces))
 
 
+# Choices in the opening paragraph, one per bracket.  The chair deletes all but
+# one option; send_feedback_emails.py refuses to send while any "[a / b]" is left.
+# The queue durations match the grading scale in evn_pc_suffix_content.txt.
+OPENING_CHOICES = {
+    "greeting": ("I am pleased to inform you that", "I regret to inform you that"),
+    "decision": ("has been approved", "has been partially approved", "has not been approved"),
+    "band": ("band A", "band B", "band C", "band D", "band N"),
+    "queue": (
+        # A and B
+        "It will remain in the observing queue for up to two (2) years "
+        "(one (1) year for trigger proposals).",
+        # C
+        "It will be scheduled if time allows and will remain in the observing "
+        "queue for up to one (1) year.",
+        # D
+        "It is unlikely to be scheduled, and will remain in the observing queue "
+        "for six (6) months. The EVN PC encourages the proposal team to consider "
+        "resubmitting a revised version of their proposal, taking into account "
+        "the comments presented here.",
+        # N
+        "As the observations cannot work as proposed, the proposal will not be "
+        "scheduled. The EVN PC encourages the proposal team to resubmit a revised "
+        "version of their proposal that addresses the technical issues presented here.",
+    ),
+}
+
+OPENING_FOLLOW_UP = (
+    "Please acknowledge receipt of this email and forward copies of this message "
+    "to your co-proposers.",
+    "Below you can find the consensus report from EVN PC and an explanation of the "
+    "grading scheme. A copy of the summary comments and rating given, including the "
+    "individual comments of the PC members, is in the attached PDF document.",
+    "The User Support Group of the Joint Institute for VLBI ERIC (JIVE) can provide "
+    "assistance with proposal submission, schedule preparation, and data analysis "
+    "– please contact usersupport@jive.eu.",
+)
+
+
+def choice(key: str) -> str:
+    return "[" + " / ".join(OPENING_CHOICES[key]) + "]"
+
+
+def add_opening_paragraph(doc: Document, code: str, legacy_code: str) -> None:
+    """Add the outcome paragraph, with each choice in bold."""
+    p = doc.add_paragraph()
+    p.add_run(choice("greeting")).bold = True
+    p.add_run(" your proposal ")
+    p.add_run(code).bold = True
+    p.add_run(f" (legacy code {legacy_code}) " if legacy_code else " ")
+    p.add_run(choice("decision")).bold = True
+    p.add_run(" by the EVN Programme Committee (PC), with a final grade in ")
+    p.add_run(choice("band")).bold = True
+    p.add_run(" (see the grading scale below). ")
+    p.add_run(choice("queue")).bold = True
+
+
 def build_email_docx(
     summaries: List[ConsensusSummary],
     suffix_text: str,
@@ -881,40 +942,10 @@ def build_email_docx(
         # --- Greeting ---
         doc.add_paragraph("Dear colleague,")
 
-        # --- Opening paragraph with placeholders ---
-        p = doc.add_paragraph()
-        r_intro = p.add_run("[I am pleased to inform you that / I regret to inform you that] ")
-        r_intro.bold = True
-        p.add_run("your proposal ")
-        p.add_run(s.code).bold = True
-        p.add_run(f" (legacy code {s.legacy_code}) " if s.legacy_code else " ")
-
-        # "was/was not approved" — bold placeholder
-        r = p.add_run("[was / was not] approved")
-        r.bold = True
-
-        p.add_run(" by the EVN Programme Committee (PC). ")
-
-        r_outcome = p.add_run(
-            "[This proposal will be put in the observing queue. / "
-            "The EVN PC strongly encourages the proposal team to resubmit a revised "
-            "version of their proposal, taking into account the comments presented here.]"
-        )
-        r_outcome.bold = True
-
-        doc.add_paragraph(
-            "Please acknowledge the receipt of this email and forward copies of this "
-            "message to your co-proposers."
-        )
-        doc.add_paragraph(
-            "Below you can find the consensus report from EVN PC and an explanation of "
-            "the grading scheme. A copy of the summary comments and rating given, "
-            "including the individual comments of the PC members are in the attached "
-            "pdf document.\n\n"
-            "The User Support Group of the Joint Institute for VLBI ERIC (JIVE) can "
-            "provide assistance with proposal submission, schedule preparation, and "
-            "data analysis \u2013 please contact usersupport@jive.eu."
-        )
+        # --- Opening paragraph; bold [a / b] choices are resolved by hand ---
+        add_opening_paragraph(doc, s.code, s.legacy_code)
+        for text in OPENING_FOLLOW_UP:
+            doc.add_paragraph(text)
 
         doc.add_paragraph()
 

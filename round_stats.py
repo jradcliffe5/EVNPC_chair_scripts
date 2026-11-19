@@ -9,6 +9,10 @@ repeat call replaces that round) and redraws every plot from all rounds:
   variance_by_round.png      share of grade spread from each source
   rounds_summary.csv         the numbers behind the plots
 
+From 2026C (--scale new) the feedback reports only the band (A-D, or N), so the
+band is read from the rating letter and there is no final grade; D and N count
+as not approved.  Unfilled or undecided ratings (e.g. "A?") are left out.
+
 final_ratings.csv holds proposal codes and ratings, so it is PC-confidential.
 The plots and rounds_summary.csv are aggregates.  variance_by_round.png needs
 rounds.csv from reviewer_monitor.py and skips rounds under 80% complete.
@@ -45,6 +49,7 @@ from reviewer_monitor import (
     LEGACY_CODE_RE,
     MUTED,
     ORANGE,
+    PCT,
     SURFACE,
     load_grades,
     load_legacy_grades,
@@ -52,14 +57,14 @@ from reviewer_monitor import (
 )
 from reviews_to_latex import read_text_with_fallback
 
-FIELDS = ["session", "proposal", "outcome", "rating", "final", "pre_meeting_mean", "n_reviews"]
+FIELDS = ["session", "proposal", "outcome", "rating", "band", "final", "pre_meeting_mean", "n_reviews"]
 # Segment colour and label colour; bands are ordered, so they share one hue.
 SEGMENTS = (
     ("A", "#174f99", SURFACE),
     ("B", BLUE, SURFACE),
     ("C", "#a9cbf0", INK),
     ("Resubmit", ORANGE, INK),
-    ("Rejected", FAINT, INK),
+    ("Rejected (D or N from 2026C)", FAINT, INK),
 )
 AQUA = "#1baf7a"
 MIN_COMPLETE = 0.8
@@ -92,14 +97,18 @@ def docx_text(path: Path) -> str:
     with zipfile.ZipFile(path) as archive:
         xml = archive.read("word/document.xml").decode("utf-8")
     paragraphs = re.findall(r"<w:p[ >].*?</w:p>", xml, flags=re.S)
+    # A line break or tab inside a paragraph becomes a space, so "Band B<br/>Numerical Rating: 2.8"
+    # doesn't run together.
+    pieces = r"<w:t(?: [^>]*)?>([^<]*)</w:t>|<w:(?:br|tab|cr)\b[^>]*/>"
     return "\n".join(
-        html.unescape("".join(re.findall(r"<w:t(?: [^>]*)?>([^<]*)</w:t>", paragraph))) for paragraph in paragraphs
+        html.unescape("".join(match.group(1) or " " for match in re.finditer(pieces, paragraph)))
+        for paragraph in paragraphs
     )
 
 
 def ratings_from_feedback(path: Path) -> Dict[str, str]:
-    """Return {proposal: rating text} from a feedback document."""
-    found = re.findall(r"^Code:\s*(.*?)$.*?^EVN PC Rating:\s*(.*?)\s*$", docx_text(path), flags=re.S | re.M)
+    """Return {proposal: rating text} from a feedback document; an unfilled rating is ""."""
+    found = re.findall(r"^Code:\s*(.*?)$.*?^EVN PC Rating:[ \t]*(.*?)[ \t]*$", docx_text(path), flags=re.S | re.M)
     ratings = {}
     for header, rating in found:
         code = LEGACY_CODE_RE.search(header)
@@ -122,8 +131,32 @@ def ratings_from_chair_file(legacy_dir: Path) -> Dict[str, str]:
     return ratings
 
 
-def classify(rating: str) -> str:
-    """Sort a final rating into approved, resubmit, rejected or unknown."""
+# New-scale feedback reports only the band, e.g. "B" or "Band B Numerical Rating: 2.8".
+# A trailing "?" means the band is still undecided.
+BAND_LETTER_RE = re.compile(r"^(?:(?i:band)\s*)?([ABCDN])(?![A-Za-z?])")
+NUMBER_RE = re.compile(r"^\d+(\.\d+)?$")
+
+
+def rating_band(rating: str) -> str:
+    """Return the band letter (A, B, C, D or N) of a new-scale rating, or "".
+
+    A bare 0-10 grade is placed in its band, since some entries give the number.
+    """
+    rating = rating.strip()
+    match = BAND_LETTER_RE.match(rating)
+    if match:
+        return match.group(1)
+    return band(float(rating)) if NUMBER_RE.match(rating) else ""
+
+
+def classify(rating: str, scale: str = "old") -> str:
+    """Sort a final rating into approved, resubmit, rejected, pending or unknown."""
+    if not rating.strip():
+        return "pending"
+    if scale == "new":
+        # No resubmit category on the new scale; D and N are not observed.
+        letter = rating_band(rating)
+        return {"": "unknown", "D": "rejected", "N": "rejected"}.get(letter, "approved")
     if re.search(r"resubmi", rating, re.I):
         return "resubmit"
     if re.search(r"reject", rating, re.I):
@@ -135,18 +168,28 @@ def band(score: float) -> str:
     return "A" if score < BAND_EDGES[0] else "B" if score < BAND_EDGES[1] else "C" if score < BAND_EDGES[2] else "D"
 
 
+def row_band(row: Dict[str, str]) -> str:
+    """Band of an approved row: stored for new-scale rounds, derived from the final grade for older ones."""
+    return row.get("band") or band(float(row["final"]))
+
+
 def build_rows(session: str, ratings: Dict[str, str], grades: List[tuple], scale: str) -> List[Dict[str, str]]:
     rows = []
     for code, rating in sorted(ratings.items()):
+        outcome = classify(rating, scale)
+        if outcome in ("pending", "unknown"):
+            continue
         # Review files can label a proposal "E26B001/EB120".
         reviews = [grade[2] for grade in grades if LEGACY_CODE_RE.search(grade[0]).group(1) == code]
-        outcome = classify(rating)
+        new_scale = scale == "new"
         rows.append({
             "session": session,
             "proposal": code,
             "outcome": outcome,
             "rating": rating,
-            "final": f"{to_ten_point(float(rating), scale):.2f}" if outcome == "approved" else "",
+            "band": rating_band(rating) if new_scale else "",
+            # Only the band is reported on the new scale, so there is no final grade to plot.
+            "final": f"{to_ten_point(float(rating), scale):.2f}" if outcome == "approved" and not new_scale else "",
             "pre_meeting_mean": f"{np.mean(reviews):.2f}" if reviews else "",
             "n_reviews": str(len(reviews)),
         })
@@ -172,10 +215,12 @@ def summarise(rows: List[Dict[str, str]]) -> List[Dict[str, object]]:
     for session in sorted({row["session"] for row in rows}):
         group = [row for row in rows if row["session"] == session]
         approved = [row for row in group if row["outcome"] == "approved"]
-        finals = np.array([float(row["final"]) for row in approved])
+        finals = np.array([float(row["final"]) for row in approved if row["final"]])
         pre = np.array([float(row["pre_meeting_mean"]) for row in approved if row["pre_meeting_mean"]])
         outcomes = Counter(row["outcome"] for row in group)
-        bands = Counter(band(value) for value in finals)
+        bands = Counter(row_band(row) for row in approved)
+        # Rounds that report bands only have no final grades.
+        has_finals = len(finals) > 0
         summary.append({
             "session": session,
             "proposals": len(group),
@@ -187,9 +232,9 @@ def summarise(rows: List[Dict[str, str]]) -> List[Dict[str, object]]:
             "band_b": bands["B"],
             "band_c": bands["C"],
             "band_d": bands["D"],
-            "final_median": round(float(np.median(finals)), 2),
-            "final_sd": round(float(finals.std()), 2),
-            "final_range": round(float(finals.max() - finals.min()), 2),
+            "final_median": round(float(np.median(finals)), 2) if has_finals else "",
+            "final_sd": round(float(finals.std()), 2) if has_finals else "",
+            "final_range": round(float(np.ptp(finals)), 2) if has_finals else "",
             "pre_meeting_median": round(float(np.median(pre)), 2),
             "pre_meeting_sd": round(float(pre.std()), 2),
         })
@@ -198,7 +243,7 @@ def summarise(rows: List[Dict[str, str]]) -> List[Dict[str, object]]:
 
 def plot_grades(rows: List[Dict[str, str]], sessions: List[str], path: Path) -> None:
     rng = np.random.default_rng(1)
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(1, 2, figsize=(16.5, 6.9), sharex=True, sharey=True, constrained_layout=True)
     for ax, key, colour, title in zip(
         axes,
         ("pre_meeting_mean", "final"),
@@ -212,31 +257,38 @@ def plot_grades(rows: List[Dict[str, str]], sessions: List[str], path: Path) -> 
                 float(row[key]) for row in rows
                 if row["session"] == session and row["outcome"] == "approved" and row[key]
             ])
-            ax.scatter(x + rng.uniform(-0.16, 0.16, len(values)), values, s=26, color=colour, alpha=0.65, lw=0, zorder=2)
+            if not len(values):
+                continue
+            ax.scatter(x + rng.uniform(-0.16, 0.16, len(values)), values, s=52, color=colour, alpha=0.65, lw=0, zorder=2)
             ax.plot([x - 0.3, x + 0.3], [np.median(values)] * 2, color=INK, lw=2, zorder=3, solid_capstyle="round")
         ax.set_title(title)
         ax.set_xticks(range(len(sessions)), sessions)
     axes[0].set_ylim(7, 0)
     axes[0].set_ylabel("Score on the 0-10 scale, 0 = best")
-    fig.supxlabel("Approved proposals only. Black bar = median. On the old scale, 1.0 = 2.5 and 1.5 = 5.0", fontsize=10, color=MUTED)
+    fig.supxlabel(
+        "Approved proposals only. Black bar = median. On the old scale, 1.0 = 2.5 and 1.5 = 5.0. "
+        "From 2026C only the band is reported, so there is no final grade",
+        fontsize=15,
+        color=MUTED,
+    )
     fig.savefig(path, dpi=170)
     plt.close(fig)
 
 
 def plot_outcomes(summary: List[Dict[str, object]], path: Path) -> None:
-    keys = {"A": "band_a", "B": "band_b", "C": "band_c", "Resubmit": "resubmit", "Rejected": "rejected"}
+    keys = {"A": "band_a", "B": "band_b", "C": "band_c", "Resubmit": "resubmit", "Rejected (D or N from 2026C)": "rejected"}
     x = np.arange(len(summary))
-    fig, ax = plt.subplots(figsize=(8.6, 4.8), constrained_layout=True)
+    fig, ax = plt.subplots(figsize=(12.9, 7.2), constrained_layout=True)
     bottom = np.zeros(len(summary))
     for name, colour, text_colour in SEGMENTS:
         counts = np.array([row[keys[name]] for row in summary], dtype=float)
         ax.bar(x, counts, 0.62, bottom=bottom, color=colour, edgecolor=SURFACE, linewidth=2, label=name, zorder=2)
         for index, count in enumerate(counts):
             if count >= 2:
-                ax.text(index, bottom[index] + count / 2, f"{count:.0f}", ha="center", va="center", color=text_colour, fontsize=9.5, zorder=3)
+                ax.text(index, bottom[index] + count / 2, f"{count:.0f}", ha="center", va="center", color=text_colour, fontsize=14, zorder=3)
         bottom += counts
     for index, row in enumerate(summary):
-        ax.text(index, bottom[index] + 0.5, f"{row['approved_pct']}% approved", ha="center", color=MUTED, fontsize=9.5)
+        ax.text(index, bottom[index] + 0.5, f"{row['approved_pct']}{PCT} approved", ha="center", color=MUTED, fontsize=14)
     ax.set_xticks(x, [row["session"] for row in summary])
     ax.set_ylabel("Proposals")
     ax.set_ylim(0, max(bottom) * 1.14)
@@ -244,7 +296,7 @@ def plot_outcomes(summary: List[Dict[str, object]], path: Path) -> None:
     ax.set_axisbelow(True)
     ax.set_title("Round outcomes, with final grades in the proposed A/B/C bands")
     handles, labels = ax.get_legend_handles_labels()
-    ax.legend(handles[::-1], labels[::-1], loc="center left", bbox_to_anchor=(1, 0.5))
+    ax.legend(handles[::-1], labels[::-1], loc="center left", bbox_to_anchor=(1, 0.5), frameon=False)
     fig.savefig(path, dpi=170)
     plt.close(fig)
 
@@ -262,7 +314,7 @@ def plot_variance(rounds_path: Path, path: Path) -> Optional[List[Dict[str, floa
     if not shares:
         return None
     x = np.arange(len(shares))
-    fig, ax = plt.subplots(figsize=(8.6, 4.4), constrained_layout=True)
+    fig, ax = plt.subplots(figsize=(12.9, 6.6), constrained_layout=True)
     bottom = np.zeros(len(shares))
     parts = (
         ("Differences between proposals that reviewers agree on", BLUE, SURFACE),
@@ -273,13 +325,13 @@ def plot_variance(rounds_path: Path, path: Path) -> Optional[List[Dict[str, floa
         values = np.array([item["parts"][index] for item in shares])
         ax.bar(x, values, 0.62, bottom=bottom, color=colour, edgecolor=SURFACE, linewidth=2, label=name, zorder=2)
         for position, value in enumerate(values):
-            ax.text(position, bottom[position] + value / 2, f"{value:.0f}%", ha="center", va="center", color=text_colour, fontsize=9.5, zorder=3)
+            ax.text(position, bottom[position] + value / 2, f"{value:.0f}{PCT}", ha="center", va="center", color=text_colour, fontsize=14, zorder=3)
         bottom += values
     ax.set_xticks(x, [item["session"] for item in shares])
-    ax.set_ylabel("Share of the variance in reviewers' grades (%)")
+    ax.set_ylabel(f"Share of the variance in reviewers' grades ({PCT})")
     ax.set_ylim(0, 100)
     ax.set_title("Where differences in reviewers' grades come from")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.08), ncols=1)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.08), ncols=1, frameon=False)
     fig.savefig(path, dpi=170)
     plt.close(fig)
     return shares
@@ -306,14 +358,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"No final ratings found for {args.session}.", file=sys.stderr)
         return 1
 
-    unknown = sorted(f"{code} ({rating!r})" for code, rating in ratings.items() if classify(rating) == "unknown")
-    if unknown:
-        print(f"Could not classify: {', '.join(unknown)}", file=sys.stderr)
-
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    rows = update_ratings(
-        args.output_dir / "final_ratings.csv", args.session, build_rows(args.session, ratings, grades, args.scale)
+    pending = sorted(code for code, rating in ratings.items() if classify(rating, args.scale) == "pending")
+    unknown = sorted(
+        f"{code} ({rating!r})" for code, rating in ratings.items() if classify(rating, args.scale) == "unknown"
     )
+    if pending:
+        print(f"No rating yet, left out: {', '.join(pending)}", file=sys.stderr)
+    if unknown:
+        print(f"Could not classify, left out: {', '.join(unknown)}", file=sys.stderr)
+    if pending or unknown:
+        print(f"{args.session} numbers are provisional until every rating is filled in.", file=sys.stderr)
+    if args.scale == "new":
+        numeric = sorted(
+            f"{code} ({rating} -> {rating_band(rating)})"
+            for code, rating in ratings.items()
+            if NUMBER_RE.match(rating.strip())
+        )
+        if numeric:
+            print(f"Band taken from a bare grade (proposers should see the band only): {', '.join(numeric)}",
+                  file=sys.stderr)
+
+    new_rows = build_rows(args.session, ratings, grades, args.scale)
+    if not new_rows:
+        print(f"No usable ratings for {args.session} yet.", file=sys.stderr)
+        return 1
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    rows = update_ratings(args.output_dir / "final_ratings.csv", args.session, new_rows)
     summary = summarise(rows)
     with open(args.output_dir / "rounds_summary.csv", "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(summary[0]))

@@ -75,15 +75,8 @@ ROUND_FIELDS = ["session", "scale", "grades", "expected", "reviewers", "proposal
 
 BLUE, ORANGE = "#2a78d6", "#eb6834"
 SURFACE, INK, MUTED, GRID, FAINT = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df", "#cfcec9"
-# Ignore personal matplotlibrc settings (e.g. text.usetex) so plots always match.
-plt.rcdefaults()
-plt.rcParams.update({
-    "figure.facecolor": SURFACE, "axes.facecolor": SURFACE, "savefig.facecolor": SURFACE,
-    "text.color": INK, "axes.labelcolor": MUTED, "axes.edgecolor": GRID,
-    "xtick.color": MUTED, "ytick.color": MUTED, "font.size": 10.5,
-    "axes.spines.top": False, "axes.spines.right": False, "axes.titleweight": "semibold",
-    "axes.titlesize": 11.5, "axes.titlelocation": "left", "legend.frameon": False,
-})
+# Text follows the matplotlibrc, which may use LaTeX, where % starts a comment.
+PCT = r"\%" if plt.rcParams["text.usetex"] else "%"
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
@@ -277,7 +270,7 @@ def draw_box(ax: plt.Axes, x: float, values: np.ndarray, colour: str, width: flo
 
 
 def plot_group_reviewers(fit: Dict[str, object], rows: List[Dict[str, object]], path: Path) -> None:
-    fig, axes = plt.subplots(2, 1, figsize=(10, 6.4), sharex=True, sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(2, 1, figsize=(15, 9.6), sharex=True, sharey=True, constrained_layout=True)
     for ax, values, colour, title in zip(
         axes,
         (fit["y"], fit["corrected"]),
@@ -291,13 +284,13 @@ def plot_group_reviewers(fit: Dict[str, object], rows: List[Dict[str, object]], 
         ax.set_ylabel("Score, 0 = best")
         ax.set_ylim(10.5, -0.5)
     axes[1].set_xticks(range(len(rows)), [row["label"] for row in rows])
-    axes[1].set_xlabel("Reviewer, anonymised, from most lenient to harshest. Box = middle 50%, bar = median, line = full range")
+    axes[1].set_xlabel(f"Reviewer, anonymised, most lenient to harshest. Box = middle 50{PCT}, bar = median, line = full range")
     fig.savefig(path, dpi=170)
     plt.close(fig)
 
 
 def plot_group_severity(rows: List[Dict[str, object]], path: Path) -> None:
-    fig, axes = plt.subplots(1, 3, figsize=(11, 4.2), sharey=True, constrained_layout=True)
+    fig, axes = plt.subplots(1, 3, figsize=(16.5, 6.3), sharey=True, constrained_layout=True)
     positions = np.arange(len(rows))
     axes[0].axvline(0, color=MUTED, lw=1, zorder=1)
     axes[0].errorbar(
@@ -306,13 +299,13 @@ def plot_group_severity(rows: List[Dict[str, object]], path: Path) -> None:
     )
     axes[0].set_title("Severity offset (± 1 SE)")
     axes[0].set_xlabel("Points, + = harsher")
-    axes[1].scatter([row["sd"] for row in rows], positions, s=46, color=BLUE, zorder=2)
+    axes[1].scatter([row["sd"] for row in rows], positions, s=92, color=BLUE, zorder=2)
     axes[1].set_title("Spread of grades (SD)")
     axes[1].set_xlabel("Points")
     axes[1].set_xlim(left=0)
     agreement = [(row["consensus_r"], pos) for row, pos in zip(rows, positions) if row["consensus_r"] is not None]
     if agreement:
-        axes[2].scatter(*zip(*agreement), s=46, color=BLUE, zorder=2)
+        axes[2].scatter(*zip(*agreement), s=92, color=BLUE, zorder=2)
     axes[2].axvline(0, color=MUTED, lw=1, zorder=1)
     axes[2].set_xlim(-1, 1)
     axes[2].set_title("Agreement with other reviewers (r)")
@@ -329,7 +322,7 @@ def plot_group_severity(rows: List[Dict[str, object]], path: Path) -> None:
 def plot_individual(fit: Dict[str, object], rows: List[Dict[str, object]], row: Dict[str, object], session: str, path: Path) -> None:
     """One reviewer's page: others stay anonymous and show no grade counts."""
     y, p, r = fit["y"], fit["p"], fit["r"]
-    fig = plt.figure(figsize=(10.5, 4.8), constrained_layout=True)
+    fig = plt.figure(figsize=(15.75, 7.2), constrained_layout=True)
     grid = fig.add_gridspec(1, 2, width_ratios=[1.7, 1])
     ax = fig.add_subplot(grid[0])
     band_lines(ax)
@@ -351,14 +344,14 @@ def plot_individual(fit: Dict[str, object], rows: List[Dict[str, object]], row: 
             own.append(y[index])
             others.append(peers.mean())
     scatter.plot([0, 10], [0, 10], color=FAINT, lw=1.5, zorder=1)
-    scatter.scatter(others, own, s=38, color=BLUE, alpha=0.75, lw=0, zorder=2)
+    scatter.scatter(others, own, s=76, color=BLUE, alpha=0.75, lw=0, zorder=2)
     scatter.set_xlim(0, 10)
     scatter.set_ylim(10, 0)
     scatter.set_aspect("equal")
     scatter.set_xlabel("Mean of the other reviewers")
     scatter.set_ylabel("Your grade")
     scatter.set_title("Each proposal you graded")
-    scatter.text(0.97, 0.03, "below the line: harsher", transform=scatter.transAxes, ha="right", color=MUTED, fontsize=9)
+    scatter.text(0.97, 0.03, "below the line: harsher", transform=scatter.transAxes, ha="right", color=MUTED, fontsize=14)
 
     if abs(row["severity"]) <= row["severity_se"]:
         position = "Your grading level is in line with the panel"
@@ -369,7 +362,7 @@ def plot_individual(fit: Dict[str, object], rows: List[Dict[str, object]], row: 
         f"{position}. "
         f"Spread of your grades: {row['sd']:.1f} (panel median {np.median([o['sd'] for o in rows]):.1f}). "
         f"{row['n']} grades.",
-        fontsize=10, color=MUTED, ha="left", x=0.01,
+        fontsize=15, color=MUTED, ha="left", x=0.01,
     )
     fig.savefig(path, dpi=150)
     plt.close(fig)
@@ -426,7 +419,7 @@ def upsert_csv(path: Path, fields: List[str], session: str, new_rows: List[Dict[
 
 def plot_drift(rounds: List[Dict[str, str]], path: Path) -> None:
     sessions = [
-        f"{row['session']}\n{100 * float(row['grades']) / float(row['expected']):.0f}%" if row["expected"] else row["session"]
+        f"{row['session']}\n{100 * float(row['grades']) / float(row['expected']):.0f}{PCT}" if row["expected"] else row["session"]
         for row in rounds
     ]
     x = np.arange(len(sessions))
@@ -436,7 +429,7 @@ def plot_drift(rounds: List[Dict[str, str]], path: Path) -> None:
         ("Spread of all grades (SD)", ["sd"], ["SD"]),
         ("What the spread is made of", ["sd_proposal", "sd_reviewer", "sd_residual"], ["Proposals", "Reviewers", "Noise"]),
     )
-    fig, axes = plt.subplots(1, 3, figsize=(11, 3.6), constrained_layout=True)
+    fig, axes = plt.subplots(1, 3, figsize=(16.5, 5.4), constrained_layout=True)
     for ax, (title, keys, names) in zip(axes, panels):
         markers = ("o", "D", "s")
         colours = (BLUE, ORANGE, "#1baf7a")
@@ -450,10 +443,10 @@ def plot_drift(rounds: List[Dict[str, str]], path: Path) -> None:
         if new_scale and new_scale[0] > 0:
             ax.axvline(new_scale[0] - 0.5, color=MUTED, lw=1, ls="--", zorder=0)
         if len(keys) > 1:
-            ax.legend(loc="lower left", ncols=3, columnspacing=1, handlelength=1.2, fontsize=9)
+            ax.legend(loc="lower left", ncols=3, columnspacing=1, handlelength=1.2, fontsize=14, frameon=False)
     axes[0].set_ylabel("Points on the 0-10 scale")
     if new_scale and new_scale[0] > 0:
-        axes[0].text(new_scale[0] - 0.55, 0.15, "0-10 scale\nstarts", color=MUTED, fontsize=9, ha="right")
+        axes[0].text(new_scale[0] - 0.55, 0.15, "0-10 scale\nstarts", color=MUTED, fontsize=14, ha="right")
     fig.savefig(path, dpi=170)
     plt.close(fig)
 

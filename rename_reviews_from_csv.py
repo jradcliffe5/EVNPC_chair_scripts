@@ -200,9 +200,16 @@ def find_submission_file(
     source_dir: Path,
     prefer_newest: bool = False,
 ) -> Optional[Path]:
-    """Locate a file matching '* - Name Surname.*' in the source directory."""
+    """Locate a file matching '* - Name Surname.*' in the source directory.
+
+    Upload filenames carry the uploader's Google account name, which can shorten
+    the surname (e.g. "Joan C" for "Joan Climent"), so '* - Name S.*' is accepted
+    when no file has the full name.
+    """
     target_tail = normalize_name(f"- {name} {surname}")
+    short_tail = normalize_name(f"- {name} {surname[:1]}") if name and surname else None
     matches: list[Tuple[Path, Optional[int], float]] = []
+    short_matches: list[Tuple[Path, Optional[int], float]] = []
     for candidate in sorted(source_dir.rglob("*")):
         if not candidate.is_file():
             continue
@@ -213,6 +220,9 @@ def find_submission_file(
             if not prefer_newest:
                 return candidate
             matches.append((candidate, version, candidate.stat().st_mtime))
+        elif short_tail and stem_normalized.endswith(short_tail):
+            short_matches.append((candidate, version, candidate.stat().st_mtime))
+    matches = matches or short_matches
     if not matches:
         return None
     return max(
@@ -423,6 +433,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 ):
                     processed += 1
                     processed_reviewers.add(reviewer_key)
+                    # Stops the sweep below re-adding a shortened name as a new reviewer.
+                    parsed = reviewer_from_filename(located)
+                    if parsed is not None:
+                        processed_reviewers.add(normalize_name(" ".join(parsed)))
 
             if args.include_unlisted:
                 # Sweep the source directory for review uploads with no CSV row.
