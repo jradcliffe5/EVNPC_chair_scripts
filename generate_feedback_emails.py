@@ -274,6 +274,12 @@ def parse_value_block(
     while index < len(lines):
         candidate = lines[index]
         stripped = candidate.strip()
+        # Internal (#) lines are dropped here, before lines are joined into
+        # paragraphs; otherwise a '#' line directly under text is merged into
+        # it and survives strip_internal_comments.
+        if stripped.startswith("#"):
+            index += 1
+            continue
         if stripped and ":" in stripped:
             candidate_label = stripped.split(":", 1)[0].strip().lower()
             if candidate_label in field_aliases:
@@ -507,8 +513,29 @@ def parse_individual_review_file(
             technical_review=strip_internal_comments(fields["Technical review"]),
             time_recommended=fields["Time recommended"],
         )
+        if is_conflict_only(review):
+            continue
         result.setdefault(code, []).append(review)
     return result
+
+
+CONFLICT_RE = re.compile(r"^\W*conflict(ed)?\b", re.IGNORECASE)
+
+
+def is_conflict_only(review: IndividualReview) -> bool:
+    """True if the review's only content is a conflict-of-interest note.
+
+    Such entries (e.g. '*CONFLICT*', 'Conflicted, due to being a co-author
+    of ...') must not reach the PI: they reveal that a PC member was
+    conflicted, and the reason can identify the reviewer.
+    """
+    texts = [
+        t.strip()
+        for t in (review.general_remark, review.referee_comments, review.strengths,
+                  review.weaknesses, review.technical_review)
+        if t and t.strip()
+    ]
+    return bool(texts) and all(CONFLICT_RE.match(t) for t in texts)
 
 
 def load_all_individual_reviews(
@@ -534,6 +561,9 @@ def load_all_individual_reviews(
             if r.reviewer_label == "Reviewer ?":
                 r.reviewer_label = f"Reviewer {next_num}"
                 next_num += 1
+        # Renumber 1..n so that a dropped (e.g. conflicted) review leaves no gap.
+        for n, r in enumerate(combined[code], start=1):
+            r.reviewer_label = f"Reviewer {n}"
     return combined
 
 
@@ -564,11 +594,21 @@ UNICODE_LATEX_DECLARATIONS = {
     "2192": r"\ensuremath{\rightarrow}",
     "2248": r"\ensuremath{\approx}",
     "FF5E": r"\textasciitilde{}",
+    # Subscript digits U+2080..U+2089 (e.g. H₂O, log₁₀).
+    **{f"{0x2080 + d:04X}": rf"\textsubscript{{{d}}}" for d in range(10)},
 }
 
 
 def latex_escape(text: str) -> str:
     text = unicodedata.normalize("NFC", text)
+    # Any Unicode space (en/em/thin/hair/no-break...) -> ASCII space, and drop
+    # zero-width characters; pdfLaTeX has no mapping for most of them.
+    text = "".join(
+        " " if unicodedata.category(ch) == "Zs"
+        else "" if ch in "​‌‍⁠﻿"
+        else ch
+        for ch in text
+    )
     for src, repl in UNICODE_REPLACEMENTS.items():
         text = text.replace(src, repl)
     replacements = {
@@ -868,7 +908,7 @@ OPENING_CHOICES = {
         # N
         "As the observations cannot work as proposed, the proposal will not be "
         "scheduled. The EVN PC encourages the proposal team to resubmit a revised "
-        "version of their proposal that addresses the technical issues presented here.",
+        "version of their proposal that addresses the issues presented here.",
     ),
 }
 
